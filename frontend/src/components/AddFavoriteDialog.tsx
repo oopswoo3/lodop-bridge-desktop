@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Clipboard, Plus } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
@@ -15,24 +15,6 @@ export default function AddFavoriteDialog({
   onCancel,
 }: AddFavoriteDialogProps) {
   const [ip, setIp] = useState('')
-  const [pasteError, setPasteError] = useState('')
-
-  const handlePaste = async () => {
-    // Tauri/WebView 下不保证始终拿得到剪贴板权限，先做能力检测，失败时给明确提示。
-    if (typeof navigator === 'undefined' || typeof navigator.clipboard?.readText !== 'function') {
-      setPasteError('当前环境不支持读取剪贴板，请手动粘贴。')
-      return
-    }
-
-    try {
-      const text = await navigator.clipboard.readText()
-      setIp(text.trim())
-      setPasteError('')
-    } catch {
-      // 浏览器剪贴板权限失败时给出就地提示，避免用户不知道图标为什么没反应。
-      setPasteError('无法读取剪贴板，请手动粘贴。')
-    }
-  }
 
   return (
     <div
@@ -48,6 +30,7 @@ export default function AddFavoriteDialog({
           <p className="mt-1 text-xs text-slate-500">输入要收藏的主机 IP，端口固定为 8000。</p>
         </div>
 
+        {/* WebView 剪贴板权限在不同机器上不稳定，收藏弹窗统一保留手输入口，避免展示失败率高的按钮。 */}
         <div className="flex items-center gap-2">
           <Input
             value={ip}
@@ -61,20 +44,7 @@ export default function AddFavoriteDialog({
               }
             }}
           />
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => void handlePaste()}
-            disabled={loading}
-            className="h-9 w-9 rounded-lg border-[color:var(--bridge-border)] bg-white p-0 text-slate-700 hover:bg-slate-50"
-            aria-label="从剪贴板粘贴 IP"
-            title="粘贴"
-          >
-            <Clipboard className="h-4 w-4" />
-          </Button>
         </div>
-
-        {pasteError ? <p className="mt-2 text-xs text-rose-600">{pasteError}</p> : null}
 
         <div className="mt-4 flex justify-end gap-2">
           <Button
