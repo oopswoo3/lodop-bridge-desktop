@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { Loader2, Star } from 'lucide-react'
+import { Loader2, Plus, Star } from 'lucide-react'
+import AddFavoriteDialog from '@/components/AddFavoriteDialog'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import FavoriteNameDialog from '@/components/FavoriteNameDialog'
@@ -175,14 +176,14 @@ export default function QuickConnect({
 }: Props) {
   const [loadingConnect, setLoadingConnect] = useState(false)
   const [loadingUnbind, setLoadingUnbind] = useState(false)
+  const [addingFavorite, setAddingFavorite] = useState(false)
   const [editingFavorite, setEditingFavorite] = useState<FavoriteHostView | null>(null)
   const [savingFavoriteName, setSavingFavoriteName] = useState(false)
   const [removingFavoriteKey, setRemovingFavoriteKey] = useState<string | null>(null)
   const [pendingSwitchFavorite, setPendingSwitchFavorite] = useState<FavoriteHostView | null>(null)
   const [pendingRemoveFavorite, setPendingRemoveFavorite] = useState<FavoriteHostView | null>(null)
   const [connectingFavoriteKey, setConnectingFavoriteKey] = useState<string | null>(null)
-  const [savingCurrentFavorite, setSavingCurrentFavorite] = useState(false)
-  const [savingManualFavorite, setSavingManualFavorite] = useState(false)
+  const [savingAddedFavorite, setSavingAddedFavorite] = useState(false)
 
   const connectToHost = async (rawIp: string) => {
     const ip = rawIp.trim()
@@ -244,6 +245,7 @@ export default function QuickConnect({
   }
 
   const closeFavoriteDialog = () => setEditingFavorite(null)
+  const closeAddFavoriteDialog = () => setAddingFavorite(false)
 
   const saveFavoriteName = async (name: string) => {
     if (!editingFavorite) {
@@ -356,89 +358,40 @@ export default function QuickConnect({
     }
   }
 
-  // 手动输入连接的主机不会天然出现在扫描结果里，当前绑定主机需要单独提供收藏入口。
-  const currentBoundFavorite = useMemo(() => {
-    const boundHost = status?.boundHost
-    if (!boundHost) {
-      return null
-    }
-
-    return favoriteHosts.find((host) => host.ip === boundHost.ip && host.port === boundHost.port) ?? null
-  }, [favoriteHosts, status?.boundHost])
-
-  const toggleCurrentFavorite = async () => {
-    const boundHost = status?.boundHost
-    if (!boundHost) {
+  const addFavoriteHost = async (rawIp: string) => {
+    const ip = rawIp.trim()
+    if (!isValidIpv4(ip)) {
+      showNotice('error', '请输入合法的 IPv4 地址后再新增收藏')
       return
     }
 
-    setSavingCurrentFavorite(true)
-    const removingFavorite = currentBoundFavorite
+    const existingFavorite =
+      favoriteHosts.find((host) => host.ip === ip && host.port === FIXED_CONNECT_PORT) ?? null
 
-    try {
-      if (removingFavorite) {
-        await invoke('remove_favorite_host', {
-          ip: boundHost.ip,
-          port: boundHost.port,
-        })
-        if (
-          editingFavorite &&
-          editingFavorite.ip === boundHost.ip &&
-          editingFavorite.port === boundHost.port
-        ) {
-          closeFavoriteDialog()
-        }
-      } else {
-        await invoke('upsert_favorite_host', {
-          ip: boundHost.ip,
-          port: boundHost.port,
-          name: '',
-        })
-      }
-
-      await onFavoriteChanged()
-      // 收藏状态变化后同步刷新快速探测视图，避免当前连接与收藏列表状态不一致。
-      await onRefreshDiscovery('quick')
-      showNotice('success', removingFavorite ? '已移除收藏' : '已加入收藏')
-    } catch (err: unknown) {
-      const errorMsg = err instanceof Error ? err.message : String(err)
-      showNotice('error', removingFavorite ? `移除收藏失败: ${errorMsg}` : `收藏失败: ${errorMsg}`)
-    } finally {
-      setSavingCurrentFavorite(false)
-    }
-  }
-
-  const normalizedTargetIp = targetIp.trim()
-  const typedFavorite = useMemo(() => {
-    if (!isValidIpv4(normalizedTargetIp)) {
-      return null
-    }
-
-    return favoriteHosts.find((host) => host.ip === normalizedTargetIp && host.port === FIXED_CONNECT_PORT) ?? null
-  }, [favoriteHosts, normalizedTargetIp])
-
-  const addTypedFavorite = async () => {
-    if (!isValidIpv4(normalizedTargetIp)) {
-      showNotice('error', '请输入合法的 IPv4 地址后再收藏')
+    if (existingFavorite) {
+      // 已存在的收藏可能已经有备注，直接提示并关闭弹窗，避免空备注把原有名称覆盖掉。
+      showNotice('success', '该 IP 已在收藏中')
+      closeAddFavoriteDialog()
       return
     }
 
-    setSavingManualFavorite(true)
+    setSavingAddedFavorite(true)
     try {
       await invoke('upsert_favorite_host', {
-        ip: normalizedTargetIp,
+        ip,
         port: FIXED_CONNECT_PORT,
-        name: typedFavorite?.name ?? '',
+        name: '',
       })
       await onFavoriteChanged()
-      // 手动收藏后刷新快速探测结果，让收藏列表和探测状态尽快对齐。
+      // 新增收藏后同步刷新快速探测结果，让新收藏尽快带上在线状态。
       await onRefreshDiscovery('quick')
-      showNotice('success', typedFavorite ? '该 IP 已在收藏中' : '已加入收藏')
+      closeAddFavoriteDialog()
+      showNotice('success', '已加入收藏')
     } catch (err: unknown) {
       const errorMsg = err instanceof Error ? err.message : String(err)
       showNotice('error', `收藏失败: ${errorMsg}`)
     } finally {
-      setSavingManualFavorite(false)
+      setSavingAddedFavorite(false)
     }
   }
 
@@ -451,8 +404,7 @@ export default function QuickConnect({
       : '高级扫描'
   const hasFavoriteConnecting = Boolean(connectingFavoriteKey)
   const targetInputsLocked = isOnline || loadingConnect || loadingUnbind || hasFavoriteConnecting
-  const connectionBusy =
-    loadingConnect || loadingUnbind || hasFavoriteConnecting || savingCurrentFavorite || savingManualFavorite
+  const connectionBusy = loadingConnect || loadingUnbind || hasFavoriteConnecting
   const connectBlockedByProxy = !proxyReady && !isOnline
   const currentPhase = status?.status.phase ?? 'idle'
   const shouldShowError = Boolean(status?.status.error) && currentPhase !== 'idle'
@@ -474,7 +426,7 @@ export default function QuickConnect({
       return ''
     }
     return formatEndpointLabel(host.ip, host.port)
-  }, [status?.boundHost?.ip, status?.boundHost?.port])
+  }, [status?.boundHost])
 
   return (
     <div className="flex h-full min-h-0 flex-col space-y-4">
@@ -483,28 +435,13 @@ export default function QuickConnect({
           <div className="grid grid-cols-1 gap-3">
             <div className="space-y-2">
               <label className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">主机 IP</label>
-              <div className="flex items-center gap-2.5">
-                <Input
-                  placeholder="手动输入目标主机，例如 10.202.116.23"
-                  value={targetIp}
-                  onChange={(event) => onTargetChange(event.target.value)}
-                  disabled={targetInputsLocked}
-                  className="h-10 rounded-xl border-[color:var(--bridge-border)] bg-[color:var(--bridge-panel)] text-slate-900 font-mono"
-                />
-                <Button
-                  variant="outline"
-                  onClick={() => void addTypedFavorite()}
-                  disabled={targetInputsLocked || savingManualFavorite || !normalizedTargetIp}
-                  className="h-10 shrink-0 rounded-xl border-[color:var(--bridge-border)] bg-white px-3 text-slate-700 hover:bg-slate-50"
-                >
-                  {savingManualFavorite ? (
-                    <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
-                  ) : (
-                    <Star className={`mr-1.5 h-4 w-4 ${typedFavorite ? 'fill-current text-amber-500' : 'text-slate-500'}`} />
-                  )}
-                  {typedFavorite ? '已收藏' : '收藏 IP'}
-                </Button>
-              </div>
+              <Input
+                placeholder="手动输入目标主机，例如 10.202.116.23"
+                value={targetIp}
+                onChange={(event) => onTargetChange(event.target.value)}
+                disabled={targetInputsLocked}
+                className="h-10 rounded-xl border-[color:var(--bridge-border)] bg-[color:var(--bridge-panel)] text-slate-900 font-mono"
+              />
             </div>
           </div>
 
@@ -531,21 +468,6 @@ export default function QuickConnect({
               </Button>
             </div>
             <div className="ml-auto flex shrink-0 items-center gap-2">
-              {status?.boundHost ? (
-                <Button
-                  variant="outline"
-                  onClick={() => void toggleCurrentFavorite()}
-                  disabled={connectionBusy}
-                  className="h-10 rounded-xl border-[color:var(--bridge-border)] bg-white px-3 text-slate-700 hover:bg-slate-50"
-                >
-                  {savingCurrentFavorite ? (
-                    <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
-                  ) : (
-                    <Star className={`mr-1.5 h-4 w-4 ${currentBoundFavorite ? 'fill-current text-amber-500' : 'text-slate-500'}`} />
-                  )}
-                  {currentBoundFavorite ? '已收藏' : '收藏当前'}
-                </Button>
-              ) : null}
               <HostStatusPill
                 status={isOnline ? 'online' : 'offline'}
                 showPulse={isOnline}
@@ -564,19 +486,30 @@ export default function QuickConnect({
         <CardHeader className="shrink-0 pb-2">
           <div className="flex items-center justify-between gap-3">
             <CardTitle className="text-base font-bold leading-none text-slate-900">收藏列表</CardTitle>
-            <div className="inline-flex items-center gap-2 rounded-full border border-[color:var(--bridge-border)] bg-[color:var(--bridge-panel)] px-2.5 py-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.55)]">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">心跳</span>
-              <span className="rounded-md bg-white px-1.5 py-0.5 text-[12px] font-semibold font-mono tabular-nums text-slate-700">
-                {quickHeartbeatCountdownSec}s
-              </span>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                onClick={() => setAddingFavorite(true)}
+                disabled={savingAddedFavorite}
+                className="h-9 rounded-xl border-[color:var(--bridge-border)] bg-white px-3 text-slate-700 hover:bg-slate-50"
+              >
+                <Plus className="mr-1.5 h-4 w-4" />
+                新增收藏
+              </Button>
+              <div className="inline-flex items-center gap-2 rounded-full border border-[color:var(--bridge-border)] bg-[color:var(--bridge-panel)] px-2.5 py-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.55)]">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">心跳</span>
+                <span className="rounded-md bg-white px-1.5 py-0.5 text-[12px] font-semibold font-mono tabular-nums text-slate-700">
+                  {quickHeartbeatCountdownSec}s
+                </span>
+              </div>
             </div>
           </div>
         </CardHeader>
         <CardContent className="bridge-scrollbar flex-1 min-h-0 space-y-2.5 overflow-y-auto pr-1">
           {favoriteHosts.length === 0 ? (
             <div className="rounded-xl border border-dashed border-[color:var(--bridge-border)] bg-[color:var(--bridge-panel)]/50 px-4 py-4 text-sm text-slate-500">
-              暂无收藏，可先连接当前主机，或在“高级扫描”中添加。
+              暂无收藏，可点击“新增收藏”手动添加，或在“高级扫描”中选择。
             </div>
           ) : (
             favoriteHosts.map((host) => {
@@ -658,13 +591,21 @@ export default function QuickConnect({
           )}
         </CardContent>
       </Card>
-      <FavoriteNameDialog
-        open={Boolean(editingFavorite)}
-        initialName={editingFavorite?.name ?? ''}
-        loading={savingFavoriteName}
-        onConfirm={saveFavoriteName}
-        onCancel={closeFavoriteDialog}
-      />
+      {addingFavorite ? (
+        <AddFavoriteDialog
+          loading={savingAddedFavorite}
+          onConfirm={addFavoriteHost}
+          onCancel={closeAddFavoriteDialog}
+        />
+      ) : null}
+      {editingFavorite ? (
+        <FavoriteNameDialog
+          initialName={editingFavorite.name ?? ''}
+          loading={savingFavoriteName}
+          onConfirm={saveFavoriteName}
+          onCancel={closeFavoriteDialog}
+        />
+      ) : null}
       <FavoriteSwitchConfirmDialog
         open={Boolean(pendingSwitchFavorite)}
         mode="connect"

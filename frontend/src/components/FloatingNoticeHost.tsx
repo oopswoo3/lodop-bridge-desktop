@@ -18,6 +18,9 @@ interface FloatingNoticeHostProps {
   onClose: (id: number) => void
 }
 
+// 全局提示需要始终压过业务弹窗，否则连接/收藏等反馈会被遮住，看起来像是没有提示。
+const NOTICE_HOST_Z_INDEX_CLASS = 'z-[160]'
+
 function noticeBoxClass(type: NoticeType): string {
   if (type === 'success') {
     return 'border-emerald-200 bg-emerald-50 text-emerald-800'
@@ -31,7 +34,7 @@ export default function FloatingNoticeHost({ notices, onClose }: FloatingNoticeH
   }
 
   return (
-    <div className="pointer-events-none fixed right-4 top-4 z-[120] flex w-[min(92vw,380px)] flex-col gap-2">
+    <div className={`pointer-events-none fixed right-4 top-4 ${NOTICE_HOST_Z_INDEX_CLASS} flex w-[min(92vw,380px)] flex-col gap-2`}>
       {notices.map((notice) => (
         <div
           key={notice.id}

@@ -1,9 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
 interface FavoriteNameDialogProps {
-  open: boolean
   initialName: string
   loading: boolean
   onConfirm: (name: string) => Promise<void> | void
@@ -11,23 +10,12 @@ interface FavoriteNameDialogProps {
 }
 
 export default function FavoriteNameDialog({
-  open,
   initialName,
   loading,
   onConfirm,
   onCancel,
 }: FavoriteNameDialogProps) {
   const [name, setName] = useState(initialName)
-
-  useEffect(() => {
-    if (open) {
-      setName(initialName)
-    }
-  }, [open, initialName])
-
-  if (!open) {
-    return null
-  }
 
   return (
     <div
