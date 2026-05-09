@@ -309,6 +309,13 @@ impl Storage {
         self.data.discovery_network_fingerprint = Some(fingerprint);
         self.save().await
     }
+
+    #[cfg(test)]
+    pub(crate) fn from_test_data(path: PathBuf, data: StorageData) -> Self {
+        // Tests inject an isolated storage snapshot so proxy behavior can be verified
+        // without mutating the real desktop config under the user's home directory.
+        Self { path, data }
+    }
 }
 
 fn normalize_favorite_name(raw: &str) -> String {
