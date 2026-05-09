@@ -181,6 +181,8 @@ export default function QuickConnect({
   const [pendingSwitchFavorite, setPendingSwitchFavorite] = useState<FavoriteHostView | null>(null)
   const [pendingRemoveFavorite, setPendingRemoveFavorite] = useState<FavoriteHostView | null>(null)
   const [connectingFavoriteKey, setConnectingFavoriteKey] = useState<string | null>(null)
+  const [savingCurrentFavorite, setSavingCurrentFavorite] = useState(false)
+  const [savingManualFavorite, setSavingManualFavorite] = useState(false)
 
   const connectToHost = async (rawIp: string) => {
     const ip = rawIp.trim()
@@ -354,6 +356,92 @@ export default function QuickConnect({
     }
   }
 
+  // 手动输入连接的主机不会天然出现在扫描结果里，当前绑定主机需要单独提供收藏入口。
+  const currentBoundFavorite = useMemo(() => {
+    const boundHost = status?.boundHost
+    if (!boundHost) {
+      return null
+    }
+
+    return favoriteHosts.find((host) => host.ip === boundHost.ip && host.port === boundHost.port) ?? null
+  }, [favoriteHosts, status?.boundHost])
+
+  const toggleCurrentFavorite = async () => {
+    const boundHost = status?.boundHost
+    if (!boundHost) {
+      return
+    }
+
+    setSavingCurrentFavorite(true)
+    const removingFavorite = currentBoundFavorite
+
+    try {
+      if (removingFavorite) {
+        await invoke('remove_favorite_host', {
+          ip: boundHost.ip,
+          port: boundHost.port,
+        })
+        if (
+          editingFavorite &&
+          editingFavorite.ip === boundHost.ip &&
+          editingFavorite.port === boundHost.port
+        ) {
+          closeFavoriteDialog()
+        }
+      } else {
+        await invoke('upsert_favorite_host', {
+          ip: boundHost.ip,
+          port: boundHost.port,
+          name: '',
+        })
+      }
+
+      await onFavoriteChanged()
+      // 收藏状态变化后同步刷新快速探测视图，避免当前连接与收藏列表状态不一致。
+      await onRefreshDiscovery('quick')
+      showNotice('success', removingFavorite ? '已移除收藏' : '已加入收藏')
+    } catch (err: unknown) {
+      const errorMsg = err instanceof Error ? err.message : String(err)
+      showNotice('error', removingFavorite ? `移除收藏失败: ${errorMsg}` : `收藏失败: ${errorMsg}`)
+    } finally {
+      setSavingCurrentFavorite(false)
+    }
+  }
+
+  const normalizedTargetIp = targetIp.trim()
+  const typedFavorite = useMemo(() => {
+    if (!isValidIpv4(normalizedTargetIp)) {
+      return null
+    }
+
+    return favoriteHosts.find((host) => host.ip === normalizedTargetIp && host.port === FIXED_CONNECT_PORT) ?? null
+  }, [favoriteHosts, normalizedTargetIp])
+
+  const addTypedFavorite = async () => {
+    if (!isValidIpv4(normalizedTargetIp)) {
+      showNotice('error', '请输入合法的 IPv4 地址后再收藏')
+      return
+    }
+
+    setSavingManualFavorite(true)
+    try {
+      await invoke('upsert_favorite_host', {
+        ip: normalizedTargetIp,
+        port: FIXED_CONNECT_PORT,
+        name: typedFavorite?.name ?? '',
+      })
+      await onFavoriteChanged()
+      // 手动收藏后刷新快速探测结果，让收藏列表和探测状态尽快对齐。
+      await onRefreshDiscovery('quick')
+      showNotice('success', typedFavorite ? '该 IP 已在收藏中' : '已加入收藏')
+    } catch (err: unknown) {
+      const errorMsg = err instanceof Error ? err.message : String(err)
+      showNotice('error', `收藏失败: ${errorMsg}`)
+    } finally {
+      setSavingManualFavorite(false)
+    }
+  }
+
   const isOnline = status?.status.online ?? false
   const cooldownSeconds = Math.max(0, Math.ceil((scanStatus.cooldownRemainingMs ?? 0) / 1000))
   const scannerButtonText = scanStatus.isScanning
@@ -363,7 +451,8 @@ export default function QuickConnect({
       : '高级扫描'
   const hasFavoriteConnecting = Boolean(connectingFavoriteKey)
   const targetInputsLocked = isOnline || loadingConnect || loadingUnbind || hasFavoriteConnecting
-  const connectionBusy = loadingConnect || loadingUnbind || hasFavoriteConnecting
+  const connectionBusy =
+    loadingConnect || loadingUnbind || hasFavoriteConnecting || savingCurrentFavorite || savingManualFavorite
   const connectBlockedByProxy = !proxyReady && !isOnline
   const currentPhase = status?.status.phase ?? 'idle'
   const shouldShowError = Boolean(status?.status.error) && currentPhase !== 'idle'
@@ -394,13 +483,28 @@ export default function QuickConnect({
           <div className="grid grid-cols-1 gap-3">
             <div className="space-y-2">
               <label className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">主机 IP</label>
-              <Input
-                placeholder="手动输入目标主机，例如 10.202.116.23"
-                value={targetIp}
-                onChange={(event) => onTargetChange(event.target.value)}
-                disabled={targetInputsLocked}
-                className="h-10 rounded-xl border-[color:var(--bridge-border)] bg-[color:var(--bridge-panel)] text-slate-900 font-mono"
-              />
+              <div className="flex items-center gap-2.5">
+                <Input
+                  placeholder="手动输入目标主机，例如 10.202.116.23"
+                  value={targetIp}
+                  onChange={(event) => onTargetChange(event.target.value)}
+                  disabled={targetInputsLocked}
+                  className="h-10 rounded-xl border-[color:var(--bridge-border)] bg-[color:var(--bridge-panel)] text-slate-900 font-mono"
+                />
+                <Button
+                  variant="outline"
+                  onClick={() => void addTypedFavorite()}
+                  disabled={targetInputsLocked || savingManualFavorite || !normalizedTargetIp}
+                  className="h-10 shrink-0 rounded-xl border-[color:var(--bridge-border)] bg-white px-3 text-slate-700 hover:bg-slate-50"
+                >
+                  {savingManualFavorite ? (
+                    <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                  ) : (
+                    <Star className={`mr-1.5 h-4 w-4 ${typedFavorite ? 'fill-current text-amber-500' : 'text-slate-500'}`} />
+                  )}
+                  {typedFavorite ? '已收藏' : '收藏 IP'}
+                </Button>
+              </div>
             </div>
           </div>
 
@@ -426,11 +530,27 @@ export default function QuickConnect({
                 {scannerButtonText}
               </Button>
             </div>
-            <HostStatusPill
-              status={isOnline ? 'online' : 'offline'}
-              showPulse={isOnline}
-              className="ml-auto shrink-0"
-            />
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+              {status?.boundHost ? (
+                <Button
+                  variant="outline"
+                  onClick={() => void toggleCurrentFavorite()}
+                  disabled={connectionBusy}
+                  className="h-10 rounded-xl border-[color:var(--bridge-border)] bg-white px-3 text-slate-700 hover:bg-slate-50"
+                >
+                  {savingCurrentFavorite ? (
+                    <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                  ) : (
+                    <Star className={`mr-1.5 h-4 w-4 ${currentBoundFavorite ? 'fill-current text-amber-500' : 'text-slate-500'}`} />
+                  )}
+                  {currentBoundFavorite ? '已收藏' : '收藏当前'}
+                </Button>
+              ) : null}
+              <HostStatusPill
+                status={isOnline ? 'online' : 'offline'}
+                showPulse={isOnline}
+              />
+            </div>
           </div>
           {shouldShowError && (
             <div className="text-xs text-slate-600 leading-5">
@@ -456,7 +576,7 @@ export default function QuickConnect({
         <CardContent className="bridge-scrollbar flex-1 min-h-0 space-y-2.5 overflow-y-auto pr-1">
           {favoriteHosts.length === 0 ? (
             <div className="rounded-xl border border-dashed border-[color:var(--bridge-border)] bg-[color:var(--bridge-panel)]/50 px-4 py-4 text-sm text-slate-500">
-              暂无收藏，可在“高级扫描”中添加。
+              暂无收藏，可先连接当前主机，或在“高级扫描”中添加。
             </div>
           ) : (
             favoriteHosts.map((host) => {
