@@ -37,7 +37,7 @@
     "node": ">=18"
   },
   "dependencies": {
-    "express": "^4.18.2",
+    "express": "^4.22.2",
     "ip": "^1.1.8",
     "ipaddr.js": "^2.1.0",
     "winston": "^3.13.0",
