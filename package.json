@@ -41,7 +41,7 @@
     "ip": "^1.1.8",
     "ipaddr.js": "^2.1.0",
     "winston": "^3.13.0",
-    "ws": "^8.14.2"
+    "ws": "^8.21.0"
   },
   "devDependencies": {
     "@tauri-apps/api": "^2.10.1",
